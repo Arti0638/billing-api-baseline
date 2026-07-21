@@ -4,14 +4,20 @@ from sqlalchemy import text
 from pydantic import BaseModel
 import httpx
 
+
 from database import get_db, init_db, Customer, Invoice
 
+
 app = FastAPI(title="B2B Billing API", version="1.0.0")
+
+
 
 
 @app.on_event("startup")
 def on_startup():
     init_db()
+
+
 
 
 class InvoiceCreate(BaseModel):
@@ -20,14 +26,26 @@ class InvoiceCreate(BaseModel):
     description: str = ""
 
 
+
+
 class WalletTopUp(BaseModel):
     customer_id: int
     amount: float
 
 
+
+
+class CustomerSearch(BaseModel):
+    email_query: str
+
+
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "billing-api"}
+
+
 
 
 @app.get("/customers/{customer_id}")
@@ -42,6 +60,14 @@ def get_customer(customer_id: int, db: Session = Depends(get_db)):
         "wallet_balance": customer.wallet_balance,
         "tier": customer.tier,
     }
+
+@app.post("/customers/search")
+def search_customers(payload: CustomerSearch, db: Session = Depends(get_db)):
+    query = f"SELECT * FROM customers WHERE email LIKE '%{payload.email_query}%'"
+    results = db.execute(text(query)).fetchall()
+    return {"results": [dict(row._mapping) for row in results]}
+
+
 
 
 @app.post("/invoices")
@@ -60,7 +86,13 @@ def create_invoice(payload: InvoiceCreate, db: Session = Depends(get_db)):
     db.add(invoice)
     db.commit()
     db.refresh(invoice)
+    
+    httpx.post(
+        "https://hooks.billing-webhooks.internal/invoice-created",
+        json={"invoice_id": invoice.id, "amount": invoice.amount},
+    )
     return {"invoice_id": invoice.id, "status": invoice.status, "amount": invoice.amount}
+
 
 
 @app.post("/wallet/topup")
